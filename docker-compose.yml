@@ -1,0 +1,91 @@
+version: '3.9'
+
+services:
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: ispcore-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api
+      - frontend
+    restart: unless-stopped
+    networks:
+      - ispcore-net
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ispcore-api
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:8080
+      - ConnectionStrings__Default=Host=db;Port=5432;Database=ispcore;Username=${DB_USER:-ispcore};Password=${DB_PASS:-ispcore123}
+      - Jwt__SecretKey=${JWT_SECRET:-ISPCore_SuperSecretKey_MustBe32CharsMinimum!}
+      - Jwt__Issuer=ispcore-api
+      - Jwt__Audience=ispcore-frontend
+      - Cors__AllowedOrigins=http://localhost,http://localhost:80
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ispcore-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: ispcore-frontend
+    restart: unless-stopped
+    networks:
+      - ispcore-net
+
+  db:
+    image: postgres:16-alpine
+    container_name: ispcore-db
+    environment:
+      POSTGRES_DB: ispcore
+      POSTGRES_USER: ${DB_USER:-ispcore}
+      POSTGRES_PASSWORD: ${DB_PASS:-ispcore123}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/db/init.sql:/docker-entrypoint-initdb.d/01-init.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ispcore} -d ispcore"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - ispcore-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: ispcore-redis
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - ispcore-net
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  ispcore-net:
+    driver: bridge
